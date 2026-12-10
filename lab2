@@ -1,0 +1,949 @@
+import math
+import matplotlib.pyplot as plt
+import pandas as pd
+
+class BudgetExceeded(Exception):
+    pass
+
+
+class Evaluator:
+    def __init__(self, func, budget=None):
+        self.func = func
+        self.budget = budget
+        self.values = {}
+        self.nf = 0
+
+    def __call__(self, x):
+        x = float(x)
+
+        if x in self.values:
+            return self.values[x]
+
+        if self.budget is not None and self.nf >= self.budget:
+            raise BudgetExceeded
+
+        value = float(self.func(x))
+        self.values[x] = value
+        self.nf += 1
+
+        return value
+
+
+    def make_result(evaluator, a, b, iterations, reason, history):
+        x = (a + b) / 2
+        fx = evaluator(x)
+
+        return {
+            "x": x,
+            "fx": fx,
+            "interval": (a, b),
+            "length": b - a,
+            "iterations": iterations,
+            "Nf": evaluator.nf,
+            "reason": reason,
+            "history": history
+        }
+
+
+def make_result(evaluator, a, b, iterations, reason, history):
+    x = (a + b) / 2
+    fx = evaluator(x)
+
+    return {
+        "x": x,
+        "fx": fx,
+        "interval": (a, b),
+        "length": b - a,
+        "iterations": iterations,
+        "Nf": evaluator.nf,
+        "reason": reason,
+        "history": history
+    }
+
+
+def grid_search(func, a, b, eps=None, budget=None):
+    if eps is None and budget is None:
+        raise ValueError("Нужно задать eps или budget")
+
+    if eps is not None and eps <= 0:
+        raise ValueError("eps должно быть положительным")
+
+    if budget is not None and budget < 3:
+        raise ValueError("Бюджет должен быть не меньше 3")
+
+    evaluator = Evaluator(func, budget)
+
+    evaluator(a)
+    evaluator(b)
+
+    if eps is not None:
+        required = math.ceil((b - a) / eps) + 1
+    else:
+        required = budget - 1
+
+    max_nodes = 99_999
+
+    if budget is None and required + 1 > 100_000:
+        return {
+            "x": None,
+            "fx": None,
+            "interval": (a, b),
+            "length": b - a,
+            "iterations": 0,
+            "Nf": evaluator.nf,
+            "reason": "превышен лимит 10^5 вычислений",
+            "theoretical_nodes": required,
+            "history": []
+        }
+
+    if budget is None:
+        n = required
+        reason = "достигнута точность"
+    else:
+        n = min(required, budget - 1, max_nodes)
+
+        if n == required:
+            reason = "достигнута точность"
+        else:
+            reason = "остановка по бюджету"
+
+    xs = [
+        a + i * (b - a) / (n - 1)
+        for i in range(n)
+    ]
+
+    values = [evaluator(x) for x in xs]
+
+    best_i = min(range(n), key=lambda i: values[i])
+
+    left_i = max(0, best_i - 1)
+    right_i = min(n - 1, best_i + 1)
+
+    left = xs[left_i]
+    right = xs[right_i]
+
+    history = []
+
+    for x in xs:
+        history.append({
+            "a": a,
+            "b": b,
+            "c": x,
+            "d": None
+        })
+
+    result = make_result(
+        evaluator,
+        left,
+        right,
+        n - 1,
+        reason,
+        history
+    )
+
+    if eps is not None and reason == "достигнута точность":
+        if result["length"] > 2 * eps + 1e-12:
+            result["reason"] = "остановка по бюджету"
+    if eps is None:
+        result["reason"] = "остановка по бюджету"
+
+    return result
+
+
+def dichotomy_search(func, a, b, eps, delta=None, budget=None):
+    if eps <= 0:
+        raise ValueError("eps должно быть положительным")
+
+    if delta is None:
+        delta = eps
+
+    if delta <= 0:
+        raise ValueError("delta должно быть положительным")
+
+    if budget is not None and budget < 3:
+        raise ValueError("Бюджет должен быть не меньше 3")
+
+    evaluator = Evaluator(func, budget)
+
+    evaluator(a)
+    evaluator(b)
+
+    iterations = 0
+    history = []
+
+    reason = "достигнута точность"
+
+    while b - a > 2 * eps + 1e-12:
+        m = (a + b) / 2
+
+        c = m - delta / 2
+        d = m + delta / 2
+
+        missing = int(c not in evaluator.values)
+        missing += int(d not in evaluator.values)
+
+        x_mid = (a + b) / 2
+        final_missing = int(x_mid not in evaluator.values)
+
+        if (budget is not None
+                and evaluator.nf + missing + final_missing > budget):
+            reason = "остановка по бюджету"
+            break
+
+        fc = evaluator(c)
+        fd = evaluator(d)
+
+        history.append({
+            "a": a,
+            "b": b,
+            "c": c,
+            "d": d,
+            "fc": fc,
+            "fd": fd
+        })
+
+        if fc <= fd:
+            b = d
+        else:
+            a = c
+
+        iterations += 1
+
+    return make_result(
+        evaluator,
+        a,
+        b,
+        iterations,
+        reason,
+        history
+    )
+
+
+
+def golden_section_search(func, a, b, eps, budget=None):
+    if eps <= 0:
+        raise ValueError("eps должно быть положительным")
+
+    if budget is not None and budget < 3:
+        raise ValueError("Бюджет должен быть не меньше 3")
+
+    evaluator = Evaluator(func, budget)
+
+    evaluator(a)
+    evaluator(b)
+
+    tau = (math.sqrt(5) - 1) / 2
+
+    iterations = 0
+    history = []
+    reason = "достигнута точность"
+
+    c = b - tau * (b - a)
+    d = a + tau * (b - a)
+
+    missing = int(c not in evaluator.values) + int(d not in evaluator.values)
+    midpoint = (a + b) / 2
+    final_missing = int(midpoint not in evaluator.values)
+
+    if budget is not None and evaluator.nf + missing + final_missing > budget:
+        return make_result(
+        evaluator, a, b, 0, "остановка по бюджету", []
+    )
+
+    fc = evaluator(c)
+    fd = evaluator(d)
+
+    while b - a > 2 * eps + 1e-12:
+        if budget is not None and evaluator.nf + 2 > budget:
+                reason = "остановка по бюджету"
+                break
+        history.append({
+            "a": a, "b": b,
+            "c": c, "d": d,
+            "fc": fc, "fd": fd
+        })
+
+        if fc <= fd:
+            b = d
+            d = c
+            fd = fc
+            c = b - tau * (b - a)
+            fc = evaluator(c)
+        else:
+            a = c
+            c = d
+            fc = fd
+            d = a + tau * (b - a)
+            fd = evaluator(d)
+
+        iterations += 1
+
+    return make_result(
+        evaluator,
+        a,
+        b,
+        iterations,
+        reason,
+        history
+    )
+
+
+def fibonacci_search(func, a, b, eps, budget=None):
+    if eps <= 0:
+        raise ValueError("eps должно быть положительным")
+    if budget is not None and budget < 3:
+        raise ValueError("Бюджет должен быть не меньше 3")
+
+    evaluator = Evaluator(func, budget)
+    evaluator(a)
+    evaluator(b)
+
+    fib = [0, 1]
+    while fib[-1] < (b - a) / eps:
+        fib.append(fib[-1] + fib[-2])
+
+    n = len(fib) - 1
+
+    c = a + fib[n - 2] / fib[n] * (b - a)
+    d = a + fib[n - 1] / fib[n] * (b - a)
+
+    missing = int(c not in evaluator.values) + int(d not in evaluator.values)
+    midpoint = (a + b) / 2
+    final_missing = int(midpoint not in evaluator.values)
+
+    if budget is not None and evaluator.nf + missing + final_missing > budget:
+        return make_result(
+            evaluator, a, b, 0, "остановка по бюджету", []
+        )
+
+    fc = evaluator(c)
+    fd = evaluator(d)
+
+    iterations = 0
+    history = []
+    reason = "достигнута точность"
+
+    for j in range(1, n - 2):
+        if b - a <= 2 * eps:
+            break
+
+        if budget is not None and evaluator.nf + 2 > budget:
+            reason = "остановка по бюджету"
+            break
+
+        history.append({
+            "a": a, "b": b,
+            "c": c, "d": d,
+            "fc": fc, "fd": fd
+        })
+
+        if fc <= fd:
+            b = d
+            d = c
+            fd = fc
+
+            c = a + fib[n - j - 2] / fib[n - j] * (b - a)
+            fc = evaluator(c)
+        else:
+            a = c
+            c = d
+            fc = fd
+
+            d = a + fib[n - j - 1] / fib[n - j] * (b - a)
+            fd = evaluator(d)
+
+        iterations += 1
+    n = len(fib) - 1
+
+    print("eps:", eps)
+    print("fib:", fib)
+    print("n:", n)
+
+    return make_result(
+        evaluator, a, b, iterations, reason, history
+    )
+
+
+
+
+
+def test_function(x):
+    return (x - 0.37) ** 2
+
+
+result = fibonacci_search(
+    lambda x: (x - 0.37) ** 2,
+    -2, 2,
+    eps=0.01
+)
+
+# print(result)
+
+# for key, value in result.items():
+#     if key != "history":
+#         print(f"{key}: {value}")
+
+# print("Первые записи истории:")
+# for item in result["history"][:3]:
+#     print(item)
+
+# print("Последние записи истории:")
+# for item in result["history"][-3:]:
+#     print(item)
+
+
+def get_lengths(result):
+    lengths = [
+        item["b"] - item["a"]
+        for item in result["history"]
+    ]
+    lengths.append(result["length"])
+    return lengths
+
+
+func = lambda x: (x - 0.37) ** 2
+
+results = {
+    "Дихотомия": dichotomy_search(func, -2, 2, eps=0.01, delta=0.01),
+    "Золотое сечение": golden_section_search(func, -2, 2, eps=0.01),
+    "Фибоначчи": fibonacci_search(func, -2, 2, eps=0.01)
+}
+
+lengths = {
+    name: get_lengths(result)
+    for name, result in results.items()
+}
+
+for name, values in lengths.items():
+    plt.plot(range(len(values)), values, marker="o", label=name)
+
+plt.xlabel("Номер итерации k")
+plt.ylabel("Длина интервала Lk")
+plt.title("Уменьшение длины интервала")
+plt.yscale("log")
+plt.grid()
+plt.legend()
+plt.show()
+
+for name, values in lengths.items():
+    ratios = [
+        values[i + 1] / values[i]
+        for i in range(len(values) - 1)
+    ]
+    plt.plot(range(len(ratios)), ratios, marker="o", label=name)
+
+plt.xlabel("Номер итерации k")
+plt.ylabel("Коэффициент сокращения rk")
+plt.title("Коэффициент сокращения интервала")
+plt.grid()
+plt.legend()
+plt.show()
+
+
+
+c = 0.37
+r = 0.4
+
+functions = {
+    "f1": lambda x: x,
+    "f2": lambda x: -x,
+    "f3": lambda x: (x - c) ** 2,
+    "f4": lambda x: abs(x - c),
+    "f5": lambda x: (x - c) ** 4,
+    "f6": lambda x: max(abs(x - c) - r, 0)
+}
+
+
+minimum_values = {
+    "f1": -2,
+    "f2": -2,
+    "f3": 0,
+    "f4": 0,
+    "f5": 0,
+    "f6": 0
+}
+
+minimum_sets = {
+    "f1": (-2, -2),
+    "f2": (2, 2),
+    "f3": (c, c),
+    "f4": (c, c),
+    "f5": (c, c),
+    "f6": (c-r, c+r)
+}
+
+eps_values = [1e-2, 1e-4, 1e-6]
+
+methods = {
+    "Сетка": lambda f, eps: grid_search(f, -2, 2, eps=eps),
+    "Дихотомия": lambda f, eps: dichotomy_search(
+        f, -2, 2, eps=eps, delta=eps
+    ),
+    "Золотое сечение": lambda f, eps: golden_section_search(
+        f, -2, 2, eps=eps
+    ),
+    "Фибоначчи": lambda f, eps: fibonacci_search(
+        f, -2, 2, eps=eps
+    )
+}
+
+rows = []
+
+for fname, func in functions.items():
+    for method_name, method in methods.items():
+        for eps in eps_values:
+
+            result = method(func, eps)
+
+            x = result["x"]
+            fx = result["fx"]
+
+            left, right = minimum_sets[fname]
+
+            if x is None:
+                ex = None
+                ef = None
+            else:
+                ex = max(left - x, 0, x - right)
+                ef = fx - minimum_values[fname]
+
+            rows.append({
+                "Функция": fname,
+                "Метод": method_name,
+                "eps": eps,
+                "Nf": result["Nf"],
+                "Длина": result["length"],
+                "x_hat": x,
+                "Ex": ex,
+                "Ef": ef,
+                "Причина": result["reason"],
+                "Теоретические узлы": result.get(
+                    "theoretical_nodes", None
+                )
+            })
+
+df = pd.DataFrame(rows)
+
+print(df.to_string(index=False))
+
+
+df.to_excel("comparison_methods.xlsx", index=False)
+
+
+
+valid_df = df[df["Причина"] != "превышен лимит 10^5 вычислений"].copy()
+
+plt.figure(figsize=(9, 5))
+
+for method in valid_df["Метод"].unique():
+    part = valid_df[valid_df["Метод"] == method]
+    avg = part.groupby("eps")["Nf"].mean()
+    plt.plot(avg.index, avg.values, marker="o", label=method)
+
+plt.xscale("log")
+plt.xlabel("Точность eps")
+plt.ylabel("Среднее число вычислений Nf")
+plt.title("Затраты вычислений от заданной точности")
+plt.grid()
+plt.legend()
+plt.show()
+
+
+for fname in ["f3", "f6"]:
+    plt.figure(figsize=(8, 5))
+    part = valid_df[valid_df["Функция"] == fname]
+
+    for method in part["Метод"].unique():
+        data = part[part["Метод"] == method]
+        plt.plot(data["Nf"], data["Длина"], marker="o", label=method)
+
+    plt.xlabel("Число вычислений Nf")
+    plt.ylabel("Итоговая длина интервала")
+    plt.title(f"{fname}: длина интервала от затрат")
+    plt.yscale("log")
+    plt.grid()
+    plt.legend()
+    plt.show()
+
+
+for fname in ["f3", "f6"]:
+    plt.figure(figsize=(8, 5))
+    part = valid_df[valid_df["Функция"] == fname]
+
+    for method in part["Метод"].unique():
+        data = part[part["Метод"] == method]
+
+        data_ex = data[data["Ex"] > 0]
+        data_ef = data[data["Ef"] > 0]
+
+        plt.plot(data_ex["Nf"], data_ex["Ex"],
+                 marker="o", label=f"{method}: Ex")
+        plt.plot(data_ef["Nf"], data_ef["Ef"],
+                 marker="x", linestyle="--", label=f"{method}: Ef")
+
+    plt.xlabel("Число вычислений Nf")
+    plt.ylabel("Ошибка")
+    plt.title(f"{fname}: ошибки от затрат")
+    plt.yscale("log")
+    plt.grid()
+    plt.legend()
+    plt.show()
+
+
+
+budget_functions = {
+    "f3": functions["f3"],
+    "f6": functions["f6"]
+}
+
+budget_rows = []
+
+for fname, func in budget_functions.items():
+    for method_name, method in methods.items():
+        for budget in [10, 20, 40]:
+
+            if method_name == "Сетка":
+                result = grid_search(
+                    func, -2, 2, budget=budget
+                )
+            elif method_name == "Дихотомия":
+                result = dichotomy_search(
+                    func, -2, 2, eps=1e-12,
+                    delta=1e-6, budget=budget
+                )
+            elif method_name == "Золотое сечение":
+                result = golden_section_search(
+                    func, -2, 2, eps=1e-12, budget=budget
+                )
+            else:
+                result = fibonacci_search(
+                    func, -2, 2, eps=1e-12, budget=budget
+                )
+
+            left, right = minimum_sets[fname]
+            ex = max(left - result["x"], 0, result["x"] - right)
+            ef = result["fx"] - minimum_values[fname]
+
+            budget_rows.append({
+                "Функция": fname,
+                "Метод": method_name,
+                "Бюджет": budget,
+                "Nf": result["Nf"],
+                "Длина": result["length"],
+                "x_hat": result["x"],
+                "Ex": ex,
+                "Ef": ef,
+                "Причина": result["reason"]
+            })
+
+budget_df = pd.DataFrame(budget_rows)
+print(budget_df.to_string(index=False))
+
+
+f = lambda x: (x - 0.37) ** 2
+
+for eps in [0.5, 0.1, 0.01]:
+    golden = golden_section_search(f, -2, 2, eps)
+    fib = fibonacci_search(f, -2, 2, eps)
+
+    print(f"\neps = {eps}")
+    print("Golden:", golden["interval"], golden["Nf"])
+    print("Fibonacci:", fib["interval"], fib["Nf"])
+
+
+def g(x):
+    return min((x - 1.2)**2, (x + 0.8)**2 + 0.15)
+
+
+intervals = {
+    "[-2, 2]": (-2, 2),
+    "[0.5, 2]": (0.5, 2)
+}
+
+methods = {
+    "Сетка": grid_search,
+    "Дихотомия": dichotomy_search,
+    "Золотое сечение": golden_section_search,
+    "Фибоначчи": fibonacci_search
+}
+
+eps = 1e-4
+
+for interval_name, (a, b) in intervals.items():
+    print(f"\nИнтервал {interval_name}")
+
+    for method_name, method in methods.items():
+        if method_name == "Дихотомия":
+            result = method(g, a, b, eps, delta=eps)
+        else:
+            result = method(g, a, b, eps)
+
+        print(
+            method_name,
+            "x =", result["x"],
+            "f(x) =", result["fx"],
+            "интервал =", result["interval"],
+            "Nf =", result["Nf"],
+            "причина =", result["reason"]
+        )
+
+
+
+def run_scaling_experiment():
+    c = 0.37
+
+    functions = {
+        "f3": lambda x: (x - c) ** 2,
+        "f5": lambda x: (x - c) ** 4
+    }
+
+    A_values = [1e-12, 1, 1e12]
+    B_values = [0, 1e16]
+
+    eps = 1e-6
+
+    print("\nРАЗДЕЛ 6. МАСШТАБИРОВАНИЕ")
+    print("-" * 110)
+
+    for fname, f in functions.items():
+        print(f"\nИсходная функция: {fname}")
+
+        for A in A_values:
+            for B in B_values:
+
+                def scaled_function(x):
+                    return A * f(x) + B
+
+                result = golden_section_search(
+                    scaled_function,
+                    -2,
+                    2,
+                    eps
+                )
+
+                x_hat = result["x"]
+
+
+                ex = abs(x_hat - c) if x_hat is not None else None
+                ef = f(x_hat) if x_hat is not None else None
+
+                print(
+                    f"A={A:.0e}, B={B:.0e} | "
+                    f"x={x_hat} | "
+                    f"Ex={ex} | "
+                    f"Ef={ef} | "
+                    f"Nf={result['Nf']} | "
+                    f"Причина: {result['reason']}"
+                )
+
+
+run_scaling_experiment()
+
+
+
+def brent_search(func, a, b, eps):
+    if eps <= 0:
+        raise ValueError("eps должно быть положительным")
+
+    evaluator = Evaluator(func)
+
+    golden = 0.3819660112501051
+
+    x = a + golden * (b - a)
+    w = x
+    v = x
+
+    fx = evaluator(x)
+    fw = fx
+    fv = fx
+
+    d = 0.0
+    e = 0.0
+
+    iterations = 0
+    history = []
+    reason = "достигнута точность"
+
+    while b - a > 2 * eps:
+        midpoint = (a + b) / 2
+        tol = max(eps * 0.1, 1e-12)
+
+        use_parabola = False
+
+        if abs(e) > tol:
+            r = (x - w) * (fx - fv)
+            q = (x - v) * (fx - fw)
+
+            p = (x - v) * q - (x - w) * r
+            q = 2 * (q - r)
+
+            if q > 0:
+                p = -p
+
+            q = abs(q)
+
+            old_e = e
+            e = d
+
+            if (
+                q != 0
+                and abs(p) < abs(0.5 * q * old_e)
+                and p > q * (a - x)
+                and p < q * (b - x)
+            ):
+                d = p / q
+                use_parabola = True
+
+                u = x + d
+
+
+                if u - a < 2 * tol or b - u < 2 * tol:
+                    d = tol if midpoint > x else -tol
+            else:
+                e = a - x if x >= midpoint else b - x
+                d = golden * e
+        else:
+            e = a - x if x >= midpoint else b - x
+            d = golden * e
+
+
+        if not use_parabola:
+            u = x + d
+        else:
+            u = x + d
+
+        if abs(d) < tol:
+            d = tol if d >= 0 else -tol
+            u = x + d
+
+        fu = evaluator(u)
+
+        history.append({
+            "a": a,
+            "b": b,
+            "x": x,
+            "u": u,
+            "fx": fx,
+            "fu": fu,
+            "method": "парабола" if use_parabola else "золотое сечение"
+        })
+
+        iterations += 1
+
+        if fu <= fx:
+            if u < x:
+                b = x
+            else:
+                a = x
+
+            v = w
+            fv = fw
+
+            w = x
+            fw = fx
+
+            x = u
+            fx = fu
+
+        else:
+            if u < x:
+                a = u
+            else:
+                b = u
+
+            if fu <= fw or w == x:
+                v = w
+                fv = fw
+
+                w = u
+                fw = fu
+
+            elif fu <= fv or v == x or v == w:
+                v = u
+                fv = fu
+
+    result = make_result(
+        evaluator,
+        a,
+        b,
+        iterations,
+        reason,
+        history
+    )
+
+    result["x"] = x
+    result["fx"] = fx
+
+    return result
+
+
+
+def run_brent_experiment():
+    c = 0.37
+
+    functions = {
+        "f3": lambda x: (x - c) ** 2,
+        "f4": lambda x: abs(x - c),
+        "f5": lambda x: (x - c) ** 4
+    }
+
+    methods = {
+        "Дихотомия": lambda f, eps: dichotomy_search(
+            f, -2, 2, eps, delta=eps
+        ),
+        "Золотое сечение": lambda f, eps: golden_section_search(
+            f, -2, 2, eps
+        ),
+        "Фибоначчи": lambda f, eps: fibonacci_search(
+            f, -2, 2, eps
+        ),
+        "Брент": lambda f, eps: brent_search(
+            f, -2, 2, eps
+        )
+    }
+
+    eps_values = [1e-4, 1e-6]
+
+    print("\nРАЗДЕЛ 7. СРАВНЕНИЕ МЕТОДОВ")
+    print("-" * 110)
+
+    for fname, f in functions.items():
+        print(f"\nФункция {fname}")
+
+        for eps in eps_values:
+            print(f"\neps = {eps}")
+
+            for method_name, method in methods.items():
+                result = method(f, eps)
+
+                x_hat = result["x"]
+                ex = abs(x_hat - c)
+                ef = f(x_hat)
+
+                print(
+                    f"{method_name:20} "
+                    f"x={x_hat:.10f} "
+                    f"Ex={ex:.3e} "
+                    f"Ef={ef:.3e} "
+                    f"Nf={result['Nf']:3} "
+                    f"итераций={result['iterations']:3}"
+                )
+
+                if method_name == "Брент":
+                    parabolic_steps = sum(
+                        1 for step in result["history"]
+                        if step["method"] == "парабола"
+                    )
+
+                    golden_steps = sum(
+                        1 for step in result["history"]
+                        if step["method"] == "золотое сечение"
+                    )
+
+                    print(
+                        f"  Шагов параболы: {parabolic_steps}, "
+                        f"шагов золотого сечения: {golden_steps}"
+                    )
+
+
+run_brent_experiment()
