@@ -1,0 +1,414 @@
+
+
+def count_naive(a, b, c):
+    count = 0
+
+    for y in range(b):
+        result = 1
+
+        for i in range(y):
+            result = (result * a) % b
+
+        if result == c:
+            count += 1
+
+    return count
+
+
+def count_fastpow(a, b, c):
+    count = 0
+
+    for y in range(b):
+        result = pow(a, y, b)
+
+        if result == c:
+            count += 1
+
+    return count
+
+
+def count_iter(a, b, c):
+    count = 0
+    result = 1 % b
+
+    for y in range(b):
+        if result == c:
+            count += 1
+
+        result = (result * a) % b
+
+    return count
+
+
+tests = [
+    (2, 7, 4),
+    (2, 7, 3),
+    (3, 11, 1),
+    (0, 7, 0),
+    (0, 7, 1)
+]
+
+for a, b, c in tests:
+    n1 = count_naive(a, b, c)
+    n2 = count_fastpow(a, b, c)
+    n3 = count_iter(a, b, c)
+
+    print(a, b, c, n1, n2, n3)
+
+
+import time
+
+values = [100, 300, 1000, 3000, 10000]
+
+for b in values:
+    start = time.perf_counter() # для точных измерений небольших промежутков времени
+    count_naive(2, b, 1)
+    naive_time = time.perf_counter() - start
+
+    start = time.perf_counter()
+    count_fastpow(2, b, 1)
+    fastpow_time = time.perf_counter() - start
+
+    start = time.perf_counter()
+    count_iter(2, b, 1)
+    iter_time = time.perf_counter() - start
+
+    print(
+        "b =", b,
+        "| naive:", naive_time,
+        "| fastpow:", fastpow_time,
+        "| iter:", iter_time
+    )
+
+
+import matplotlib.pyplot as plt
+
+
+b_values = [100, 300, 1000, 3000, 10000]
+
+naive_times = [
+    0.0001978, 0.001411, 0.0159141,
+    0.1481049, 1.7869988
+]
+
+fastpow_times = [
+    0.0000583, 0.0000505, 0.000241,
+    0.0008302, 0.0032059
+]
+
+iter_times = [
+    0.0000065, 0.0000116, 0.0000447,
+    0.0001237, 0.0004088
+]
+
+plt.plot(b_values, naive_times, marker="o", label="naive")
+plt.plot(b_values, fastpow_times, marker="o", label="fastpow")
+plt.plot(b_values, iter_times, marker="o", label="iter")
+
+plt.xscale("log")
+plt.yscale("log")
+
+plt.xlabel("b")
+plt.ylabel("Время (сек)")
+plt.title("Сравнение времени выполнения")
+
+plt.legend()
+plt.grid(True)
+plt.show()
+
+
+def sensitivity(p, p_new):
+    a, b, c = p
+    a_new, b_new, c_new = p_new
+
+    n_old = count_iter(a, b, c)
+    n_new = count_iter(a_new, b_new, c_new)
+
+    numerator = abs(n_new - n_old) / max(n_old, 1)
+
+    changes = [
+        abs(a_new - a) / max(abs(a), 1),
+        abs(b_new - b) / max(abs(b), 1),
+        abs(c_new - c) / max(abs(c), 1)
+    ]
+
+    denominator = max(changes)
+
+    if denominator == 0:
+        return None
+
+    return numerator / denominator
+
+
+def get_perturbations(a, b, c):
+    points = []
+
+    points.append(((a + 1) % b, b, c))
+    points.append(((a - 1) % b, b, c))
+
+    points.append((a, b, (c + 1) % b))
+    points.append((a, b, (c - 1) % b))
+
+    new_b = b + 1
+    points.append((a % new_b, new_b, c % new_b))
+
+    new_b = b - 1
+    if new_b >= 2:
+        points.append((a % new_b, new_b, c % new_b))
+
+    return points
+
+
+def condition_number(a, b, c):
+    p = (a, b, c)
+
+    values = get_perturbations(a, b, c)
+    sensitivities = []
+
+    for p_new in values:
+        s = sensitivity(p, p_new)
+
+        if s is not None:
+            sensitivities.append(s)
+
+    if len(sensitivities) == 0:
+        return 0
+
+    return max(sensitivities)
+#   print(condition_number(2, 7, 4))
+
+
+table = []
+jumps = []
+
+for b in [7, 11, 13, 17]:
+    for a in [2, 3, 5]:
+        for c in range(b):
+
+            n1 = count_iter(a, b, c)
+
+            next_c = (c + 1) % b
+            n2 = count_iter(a, b, next_c)
+
+            row = (a, b, c, n1, n2)
+            table.append(row)
+
+            if n1 != n2:
+                jumps.append(row)
+    print("a | b | c | N(a,b,c) | N(a,b,(c+1)%b)")
+
+    for row in table:
+        print(*row, sep=" | ")
+
+    print("\nСлучаи изменения количества решений:")
+
+    for row in jumps:
+        print(*row, sep=" | ")
+
+
+table_a = []
+jumps_a = []
+
+for b in [7, 11, 13, 17]:
+    for a in [2, 3, 5]:
+
+        a_plus = (a + 1) % b
+        a_minus = (a - 1) % b
+
+        for c in range(b):
+            n = count_iter(a, b, c)
+
+            n_plus = count_iter(a_plus, b, c)
+            n_minus = count_iter(a_minus, b, c)
+
+            row = (a, b, c, n, n_plus, n_minus)
+            table_a.append(row)
+
+            if n != n_plus or n != n_minus:
+                jumps_a.append(row)
+    print("Изменение параметра a:")
+    print("a | b | c | N(a,b,c) | N(a+1,b,c) | N(a-1,b,c)")
+
+    for row in table_a:
+        print(*row, sep=" | ")
+
+    print("\nСлучаи изменения количества решений:")
+
+    for row in jumps_a:
+        print(*row, sep=" | ")
+
+
+table_b = []
+jumps_b = []
+
+for b in [7, 11, 13, 17]:
+    for a in [2, 3, 5]:
+
+        b_plus = b + 1
+        a_plus = a % b_plus
+
+        b_minus = b - 1
+        a_minus = a % b_minus
+
+        for c in range(b):
+            n = count_iter(a, b, c)
+
+            c_plus = c % b_plus
+            c_minus = c % b_minus
+
+            n_plus = count_iter(a_plus, b_plus, c_plus)
+            n_minus = count_iter(a_minus, b_minus, c_minus)
+
+            row = (a, b, c, n, n_plus, n_minus)
+            table_b.append(row)
+
+            if n != n_plus or n != n_minus:
+                jumps_b.append(row)
+    print("Изменение параметра b:")
+    print("a | b | c | N(a,b,c) | N(a',b+1,c') | N(a'',b-1,c'')")
+
+    for row in table_b:
+        print(*row, sep=" | ")
+
+    print("\nСлучаи изменения количества решений:")
+
+    for row in jumps_b:
+        print(*row, sep=" | ")
+
+
+print("a | b | c | N | kappa")
+
+points = [
+    (2, 7, 4),
+    (2, 7, 3),
+    (3, 11, 1),
+    (0, 7, 0),
+    (0, 7, 1),
+    (2, 11, 0),
+    (3, 13, 2),
+    (5, 17, 8),
+    (2, 13, 6),
+    (3, 17, 5)
+]
+
+for a, b, c in points:
+    n = count_iter(a, b, c)
+    kappa = condition_number(a, b, c)
+
+    print(a, b, c, n, kappa, sep=" | ")
+
+
+count_zero = 0
+count_two_or_more = 0
+all_n = []
+
+for b in range(2, 51):
+    for a in range(b):
+        for c in range(b):
+
+            n = count_iter(a, b, c)
+
+            all_n.append(n)
+
+            if n == 0:
+                count_zero += 1
+
+            if n >= 2:
+                count_two_or_more += 1
+
+print("Количество точек с N = 0:", count_zero)
+print("Количество точек с N >= 2:", count_two_or_more)
+
+max_kappa = -1
+max_point = None
+
+for b in range(2, 51):
+    for a in range(b):
+        for c in range(b):
+
+            kappa = condition_number(a, b, c)
+
+            if kappa > max_kappa:
+                max_kappa = kappa
+                max_point = (a, b, c)
+
+print("Максимальное число обусловленности:", max_kappa)
+print("Точка:", max_point)
+
+stable_point = None
+
+for b in range(2, 51):
+    for a in range(b):
+        for c in range(b):
+
+            n = count_iter(a, b, c)
+            perturbations = get_perturbations(a, b, c)
+
+            stable = True
+
+            for p_new in perturbations:
+                new_n = count_iter(*p_new)
+
+                if new_n != n:
+                    stable = False
+                    break
+
+            if stable:
+                stable_point = (a, b, c)
+                break
+
+        if stable_point is not None:
+            break
+
+    if stable_point is not None:
+        break
+
+print("Устойчивая точка:", stable_point)
+
+
+plt.hist(
+    all_n,
+    bins=range(max(all_n) + 2),
+    align="left",
+    rwidth=0.8
+)
+
+plt.xlabel("Количество решений N")
+plt.ylabel("Количество точек")
+plt.title("Распределение количества решений")
+plt.grid(True)
+
+plt.show()
+
+b_values = []
+fractions = []
+
+for b in range(2, 51):
+    changed = 0
+
+    for a in range(b):
+        for c in range(b):
+
+            n = count_iter(a, b, c)
+            perturbations = get_perturbations(a, b, c)
+
+            for p_new in perturbations:
+                new_n = count_iter(*p_new)
+
+                if new_n != n:
+                    changed += 1
+                    break
+
+    fraction = changed / (b * b)
+
+    b_values.append(b)
+    fractions.append(fraction)
+
+    plt.plot(b_values, fractions, marker="o")
+
+    plt.xlabel("b")
+    plt.ylabel("Доля точек с изменившимся N")
+    plt.title("Зависимость чувствительности от b")
+
+    plt.grid(True)
+    plt.show()
